@@ -1,0 +1,84 @@
+name: Onboard refund service
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: postman-onboarding
+  cancel-in-progress: false
+
+jobs:
+  onboard:
+    runs-on: ubuntu-latest
+    outputs:
+      collections: ${{ steps.onboard.outputs.collections-json }}
+      mock-env: ${{ steps.onboard.outputs.mock-environment-uid }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: onboard
+        uses: postman-cs/postman-api-onboarding-action@v4.3.1
+        with:
+          project-name: payment-refund-api
+          domain: payments
+          spec-path: specs/payment-refund-api-openapi.yaml
+          environments-json: '["dev","qa","uat"]'
+          env-runtime-urls-json: >-
+            {"dev":"https://api-dev.payments.example.com/v2",
+             "qa":"https://api-qa.payments.example.com/v2",
+             "uat":"https://api-uat.payments.example.com/v2"}
+          mock-environment-enabled: 'true'
+          generate-ci-workflow: 'false'
+          skip-built-in-tests: 'true'
+          postman-api-key: ${{ secrets.POSTMAN_API_KEY }}
+          postman-access-token: ${{ secrets.POSTMAN_ACCESS_TOKEN }}
+          github-token: ${{ github.token }}
+
+      - name: Check the results, not just the green tick
+        env:
+          WORKSPACE_URL: ${{ steps.onboard.outputs.workspace-url }}
+          SPEC_ID: ${{ steps.onboard.outputs.spec-id }}
+          COLLECTIONS: ${{ steps.onboard.outputs.collections-json }}
+          ENVIRONMENTS: ${{ steps.onboard.outputs.environment-uids-json }}
+          MOCK_ENV: ${{ steps.onboard.outputs.mock-environment-uid }}
+        run: |
+          missing=0
+          for name in WORKSPACE_URL SPEC_ID COLLECTIONS ENVIRONMENTS MOCK_ENV; do
+            value="${!name}"
+            echo "- $name: ${value:-MISSING}" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ -z "$value" ]; then missing=1; fi
+          done
+          exit $missing
+
+  test-against-mock:
+    needs: onboard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run smoke and contract tests against the Postman mock
+        env:
+          POSTMAN_API_KEY: ${{ secrets.POSTMAN_API_KEY }}
+          COLLECTIONS: ${{ needs.onboard.outputs.collections }}
+          MOCK_ENV: ${{ needs.onboard.outputs.mock-env }}
+        run: |
+          curl -fsSL https://dl-cli.pstmn.io/install/unix.sh | sh
+          export PATH="$HOME/.postman/cli:$PATH"
+          postman login --with-api-key "$POSTMAN_API_KEY"
+          mkdir -p results
+          failed=0
+          for role in smoke contract; do
+            uid=$(echo "$COLLECTIONS" | jq -r ".$role")
+            postman collection run "$uid" -e "$MOCK_ENV" \
+              --reporters cli,junit \
+              --reporter-junit-export "results/$role.xml" || failed=1
+          done
+          exit $failed
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: postman-test-results
+          path: results/*.xml
