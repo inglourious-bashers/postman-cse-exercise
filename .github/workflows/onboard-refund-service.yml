@@ -24,6 +24,8 @@ jobs:
         uses: postman-cs/postman-api-onboarding-action@v4.3.1
         with:
           project-name: payment-refund-api
+          # Existing team workspace. If the variable is unset, the action creates one.
+          workspace-id: ${{ vars.POSTMAN_WORKSPACE_ID }}
           domain: payments
           spec-path: specs/payment-refund-api-openapi.yaml
           environments-json: '["dev","qa","uat"]'
