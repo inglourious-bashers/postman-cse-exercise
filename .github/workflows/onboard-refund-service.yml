@@ -18,7 +18,7 @@ jobs:
       collections: ${{ steps.onboard.outputs.collections-json }}
       mock-env: ${{ steps.onboard.outputs.mock-environment-uid }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
 
       - id: onboard
         uses: postman-cs/postman-api-onboarding-action@v4.3.1
